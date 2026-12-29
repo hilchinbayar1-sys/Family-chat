@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="mn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Гэр бүл">
+<meta name="theme-color" content="#1f5c73">
+<title>Гэр бүл</title>
+<style>
+:root{--bg:#eef4f5;--card:#fff;--ink:#14262e;--mute:#607780;--brand:#1f5c73;--mine:#ffd98a;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#10222b;--card:#1b333f;--ink:#eef4f5;--mute:#9bb3bc;--brand:#2b7a96;--mine:#6b5320;color-scheme:dark}}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%}
+body{font:16px/1.4 -apple-system,system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+[hidden]{display:none!important}
+button,input{font:inherit;color:inherit}
+button{border:0;background:none;cursor:pointer}
+input{background:var(--card);border:1px solid #8aa4ad66;border-radius:22px;padding:11px 16px;min-width:0}
+.primary{background:var(--brand);color:#fff;border-radius:22px;padding:11px 18px}
+#login{max-width:340px;margin:auto;padding:80px 20px;display:flex;flex-direction:column;gap:12px}
+#app{height:100dvh;display:flex;flex-direction:column}
+header{background:var(--brand);color:#fff;padding:calc(env(safe-area-inset-top) + 10px) 16px 10px;display:flex;justify-content:space-between;align-items:center}
+header h1{font-size:19px}
+#list{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:8px}
+.m{max-width:80%;align-self:flex-start;background:var(--card);border-radius:18px 18px 18px 4px;padding:8px 12px;overflow-wrap:anywhere;white-space:pre-wrap}
+.m.me{align-self:flex-end;background:var(--mine);border-radius:18px 18px 4px 18px}
+.m small{display:block;font-size:12px;color:var(--mute)}
+.m img,.m video{display:block;max-width:100%;max-height:320px;border-radius:12px}
+.m audio{display:block;width:230px;max-width:100%}
+#status{text-align:center;font-size:13px;color:var(--mute);padding:2px 12px}
+#emojis{display:flex;flex-wrap:wrap;justify-content:center;padding:4px}
+#emojis button{font-size:28px;padding:6px}
+footer{display:flex;gap:4px;align-items:center;padding:8px 8px calc(env(safe-area-inset-bottom) + 8px)}
+footer input{flex:1}
+.ic{font-size:24px;padding:4px}
+#mic.rec{background:#d33;border-radius:50%}
+</style>
+</head>
+<body>
+<div id="login">
+  <h1>🏠 Манай гэр бүл</h1>
+  <input id="email" type="email" placeholder="Имэйл" autocomplete="username">
+  <input id="pass" type="password" placeholder="Нууц үг" autocomplete="current-password">
+  <button class="primary" id="enter">Нэвтрэх</button>
+  <p id="err" role="alert"></p>
+</div>
+<div id="app" hidden>
+  <header><h1>🏠 Манай гэр бүл</h1><button id="out">Гарах</button></header>
+  <div id="list" aria-live="polite"></div>
+  <div id="status"></div>
+  <div id="emojis" hidden></div>
+  <footer>
+    <button class="ic" id="emo" aria-label="Эможи">😊</button>
+    <button class="ic" id="attach" aria-label="Зураг, бичлэг">📷</button>
+    <button class="ic" id="mic" aria-label="Войс">🎤</button>
+    <input id="text" placeholder="Мессеж" aria-label="Мессеж">
+    <button class="primary" id="send">Илгээх</button>
+    <input id="file" type="file" accept="image/*,video/*" hidden>
+  </footer>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
+<script>
+const sb = supabase.createClient('https://byprdfsldqmsnatstbcp.supabase.co','sb_publishable_fReXAPmYbhlpMrLG1mWnxQ_8bcfk5Is');
+const $ = id => document.getElementById(id);
+let me, names = {}, seen = new Set(), channel, rec;
+
+async function start(user){
+  me = user.id;
+  const {data, error} = await sb.from('members').select('id,name');
+  if (error || !data.some(m => m.id === me)) {
+    $('err').textContent = 'Нэвтэрч чадсангүй: гишүүнээр бүртгэгдээгүй эсвэл сүлжээ тасарсан.';
+    return;
+  }
+  data.forEach(m => names[m.id] = m.name);
+  $('login').hidden = true; $('app').hidden = false;
+  await load();
+  channel = sb.channel('chat')
+    .on('postgres_changes', {event:'INSERT', schema:'public', table:'messages'}, p => add(p.new))
+    .subscribe();
+}
+
+async function load(){
+  const {data, error} = await sb.from('messages').select('*').order('id', {ascending:false}).limit(100);
+  if (error) return $('status').textContent = 'Мессеж татаж чадсангүй.';
+  for (const m of data.reverse()) await add(m);
+}
+
+async function add(m){
+  if (seen.has(m.id)) return;
+  seen.add(m.id);
+  const el = document.createElement('div');
+  el.className = 'm' + (m.user_id === me ? ' me' : '');
+  el.dataset.id = m.id;
+  const head = document.createElement('small');
+  head.textContent = (names[m.user_id] || 'Гишүүн') + ', ' + new Date(m.created_at).toLocaleString('mn-MN', {month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit'});
+  el.append(head);
+  if (m.body) el.append(m.body);
+  const list = $('list');
+  const next = [...list.children].find(c => Number(c.dataset.id) > m.id);
+  list.insertBefore(el, next || null);
+  list.scrollTop = list.scrollHeight;
+  if (m.file_path) {
+    const {data} = await sb.storage.from('media').createSignedUrl(m.file_path, 86400);
+    if (!data) return el.append('Файл нээгдсэнгүй');
+    const kind = m.file_type.split('/')[0];
+    const media = document.createElement(kind === 'image' ? 'img' : kind);
+    media.src = data.signedUrl;
+    if (kind !== 'image') { media.controls = true; media.playsInline = true; }
+    media.onload = media.onloadedmetadata = () => list.scrollTop = list.scrollHeight;
+    el.append(media);
+  }
+}
+
+async function post(row){
+  const {data, error} = await sb.from('messages').insert(row).select().single();
+  if (error) { $('status').textContent = 'Илгээж чадсангүй. Дахин оролдоно уу.'; return false; }
+  $('status').textContent = '';
+  add(data);
+  return true;
+}
+
+// Зай хэмнэхийн тулд зургийг багасгана
+async function shrink(file){
+  if (!file.type.startsWith('image/') || file.type === 'image/gif') return file;
+  try {
+    const img = await createImageBitmap(file);
+    const k = Math.min(1, 1600 / Math.max(img.width, img.height));
+    const c = document.createElement('canvas');
+    c.width = img.width * k; c.height = img.height * k;
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', .8));
+    return blob || file;
+  } catch { return file; }
+}
+
+async function upload(file){
+  if (!file) return;
+  $('status').textContent = 'Илгээж байна…';
+  const blob = await shrink(file);
+  if (blob.size > 50 * 1024 * 1024) return $('status').textContent = 'Файл 50MB-аас их байна. Богино бичлэг сонгоно уу.';
+  const path = me + '/' + Date.now() + '-' + Math.random().toString(36).slice(2);
+  const {error} = await sb.storage.from('media').upload(path, blob, {contentType: blob.type});
+  if (error) return $('status').textContent = 'Файл илгээж чадсангүй.';
+  await post({file_path: path, file_type: blob.type});
+}
+
+$('enter').onclick = async () => {
+  $('err').textContent = '';
+  const {data, error} = await sb.auth.signInWithPassword({email: $('email').value.trim(), password: $('pass').value});
+  if (error) return $('err').textContent = 'Имэйл эсвэл нууц үг буруу байна.';
+  start(data.user);
+};
+$('pass').onkeydown = e => { if (e.key === 'Enter') $('enter').click(); };
+$('out').onclick = async () => { await sb.auth.signOut(); location.reload(); };
+
+async function sendText(){
+  const body = $('text').value.trim();
+  if (!body) return;
+  $('text').value = '';
+  if (!await post({body})) $('text').value = body;
+}
+$('send').onclick = sendText;
+$('text').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) sendText(); };
+
+for (const e of '😀 😂 🥰 😘 😎 😢 😭 😡 😴 🤔 👍 👎 🙏 👏 ❤️ 💔 🎉 🎂 🌹 🏠 🍲 🚗'.split(' ')) {
+  const b = document.createElement('button');
+  b.textContent = e;
+  b.onclick = () => $('text').value += e;
+  $('emojis').append(b);
+}
+$('emo').onclick = () => $('emojis').hidden = !$('emojis').hidden;
+$('attach').onclick = () => $('file').click();
+$('file').onchange = e => { upload(e.target.files[0]); e.target.value = ''; };
+
+// Войс: нэг дарж эхлүүлээд дахин дарж илгээнэ
+$('mic').onclick = async () => {
+  if (rec) return rec.stop();
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({audio: true});
+    const parts = [];
+    rec = new MediaRecorder(stream);
+    rec.ondataavailable = e => parts.push(e.data);
+    rec.onstop = () => {
+      stream.getTracks().forEach(t => t.stop());
+      const type = (rec.mimeType || 'audio/mp4').split(';')[0].replace('video/', 'audio/');
+      rec = null;
+      $('mic').classList.remove('rec');
+      upload(new Blob(parts, {type}));
+    };
+    rec.start();
+    $('mic').classList.add('rec');
+    $('status').textContent = 'Бичиж байна… дуусгаад 🎤 дахин дарна';
+  } catch { $('status').textContent = 'Микрофоны зөвшөөрөл өгнө үү.'; }
+};
+
+document.addEventListener('visibilitychange', () => { if (!document.hidden && channel) load(); });
+sb.auth.getSession().then(({data}) => { if (data.session) start(data.session.user); });
+</script>
+</body>
+</html>
