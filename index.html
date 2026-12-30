@@ -74,6 +74,18 @@ const sb = supabase.createClient('https://byprdfsldqmsnatstbcp.supabase.co','sb_
 const $ = id => document.getElementById(id);
 let me, names = {}, avatars = {}, seen = new Set(), channel, rec;
 
+let urls = {};
+try { urls = JSON.parse(localStorage.getItem('urls')) || {}; } catch {}
+const fresh = p => urls[p] && urls[p].until > Date.now();
+async function sign(paths){
+  const need = [...new Set(paths.filter(p => p && !fresh(p)))];
+  if (!need.length) return;
+  const {data} = await sb.storage.from('media').createSignedUrls(need, 604800);
+  (data || []).forEach(d => { if (d.signedUrl) urls[d.path] = {url: d.signedUrl, until: Date.now() + 518400000}; });
+  try { localStorage.setItem('urls', JSON.stringify(urls)); } catch {}
+}
+const link = async p => { await sign([p]); return urls[p]?.url; };
+
 async function start(user){
   me = user.id;
   const {data, error} = await sb.from('members').select('id,name,avatar');
@@ -92,9 +104,10 @@ async function start(user){
 }
 
 async function load(){
-  const {data, error} = await sb.from('messages').select('*').order('id', {ascending:false}).limit(100);
+  const {data, error} = await sb.from('messages').select('*').order('id', {ascending:false}).limit(50);
   if (error) return $('status').textContent = 'Мессеж татаж чадсангүй.';
-  for (const m of data.reverse()) await add(m);
+  await sign([...data.map(m => m.file_path), ...Object.values(avatars)]);
+  data.reverse().forEach(add);
 }
 
 async function add(m){
@@ -118,11 +131,12 @@ async function add(m){
   list.insertBefore(el, next || null);
   list.scrollTop = list.scrollHeight;
   if (m.file_path) {
-    const {data} = await sb.storage.from('media').createSignedUrl(m.file_path, 86400);
-    if (!data) return el.append('Файл нээгдсэнгүй');
+    const src = await link(m.file_path);
+    if (!src) return el.append('Файл нээгдсэнгүй');
     const kind = m.file_type.split('/')[0];
     const media = document.createElement(kind === 'image' ? 'img' : kind);
-    media.src = data.signedUrl;
+    if (kind === 'image') media.decoding = 'async'; else media.preload = 'metadata';
+    media.src = src;
     if (kind !== 'image') { media.controls = true; media.playsInline = true; }
     media.onload = media.onloadedmetadata = () => list.scrollTop = list.scrollHeight;
     el.append(media);
@@ -133,10 +147,10 @@ function face(id){
   const letter = document.createElement('span');
   letter.className = 'av';
   letter.textContent = (names[id] || '?')[0].toUpperCase();
-  if (avatars[id]) sb.storage.from('media').createSignedUrl(avatars[id], 86400).then(({data}) => {
-    if (!data) return;
+  if (avatars[id]) link(avatars[id]).then(src => {
+    if (!src) return;
     const img = document.createElement('img');
-    img.className = 'av'; img.alt = ''; img.src = data.signedUrl;
+    img.className = 'av'; img.alt = ''; img.src = src;
     letter.replaceWith(img);
   });
   return letter;
@@ -214,7 +228,7 @@ $('enter').onclick = async () => {
   start(data.user);
 };
 $('pass').onkeydown = e => { if (e.key === 'Enter') $('enter').click(); };
-$('out').onclick = async () => { await sb.auth.signOut(); location.reload(); };
+$('out').onclick = async () => { await sb.auth.signOut(); try { localStorage.removeItem('urls'); } catch {} location.reload(); };
 
 async function sendText(){
   const body = $('text').value.trim();
