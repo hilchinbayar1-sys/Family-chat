@@ -48,6 +48,11 @@ footer input{flex:1}
 #stories .av{width:52px;height:52px;font-size:22px;border:3px solid var(--brand)}
 #view video{margin:auto;max-width:100%;max-height:100%}
 #sdel{position:fixed;left:12px;bottom:calc(env(safe-area-inset-bottom) + 12px);z-index:10;background:#0008;color:#fff;border-radius:22px;padding:10px 16px}
+#call{position:fixed;inset:0;z-index:20;background:#000;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:env(safe-area-inset-top) 12px env(safe-area-inset-bottom)}
+#remote{width:100%;flex:1;min-height:0;object-fit:contain}
+#local{position:absolute;right:12px;top:calc(env(safe-area-inset-top) + 12px);width:100px;border-radius:12px}
+#call button{padding:14px 22px;border-radius:30px;color:#fff;background:#c33;margin:0 6px}
+#call #yes{background:#1a8f46}
 #mic.rec{background:#d33;border-radius:50%}
 </style>
 </head>
@@ -88,6 +93,12 @@ footer input{flex:1}
   <button id="sdel" hidden>🗑 Стори устгах</button>
   <button id="close" aria-label="Хаах">✕</button>
 </div>
+<div id="call" hidden>
+  <video id="remote" autoplay playsinline></video>
+  <video id="local" autoplay playsinline muted></video>
+  <p id="ctext"></p>
+  <div><button id="yes">Авах</button><button id="no">Таслах</button></div>
+</div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
 <script>
 const sb = supabase.createClient('https://byprdfsldqmsnatstbcp.supabase.co','sb_publishable_fReXAPmYbhlpMrLG1mWnxQ_8bcfk5Is');
@@ -117,6 +128,7 @@ async function start(user){
   $('pname').value = names[me];
   $('login').hidden = true; $('app').hidden = false;
   await load();
+  await listen();
   channel = sb.channel('chat')
     .on('postgres_changes', {event:'INSERT', schema:'public', table:'messages'}, p => add(p.new))
     .on('postgres_changes', {event:'DELETE', schema:'public', table:'messages'}, p => drop(p.old.id))
@@ -265,6 +277,14 @@ $('who').onclick = () => {
     const row = document.createElement('div');
     row.style.cssText = 'display:flex;align-items:center;gap:8px';
     row.append(face(id), names[id] + (id === me ? ' (та)' : ''));
+    if (id !== me) for (const [icon, video] of [['📞', false], ['🎥', true]]) {
+      const b = document.createElement('button');
+      b.textContent = icon;
+      b.ariaLabel = video ? 'Видео дуудлага' : 'Дуу дуудлага';
+      b.style.cssText = 'font-size:24px;padding:4px 10px' + (video ? '' : ';margin-left:auto');
+      b.onclick = () => dial(id, video);
+      row.append(b);
+    }
     return row;
   }));
 };
@@ -286,6 +306,97 @@ $('psave').onclick = async () => {
   if (error) return $('status').textContent = 'Хадгалж чадсангүй.';
   location.reload();
 };
+
+let calls, peer, pc, stream, isVideo, waiting = [], timer;
+const tell = (type, data) => calls.send({type:'broadcast', event:'sig', payload:{type, data, from:me, to:peer}});
+
+async function listen(){
+  await sb.realtime.setAuth();
+  calls = sb.channel('calls', {config:{private:true}})
+    .on('broadcast', {event:'sig'}, ({payload}) => signal(payload).catch(() => end('Дуудлага амжилтгүй.')))
+    .subscribe();
+}
+
+function screen(text, ringing){
+  $('ctext').textContent = text;
+  $('yes').hidden = !ringing;
+  $('call').hidden = false;
+}
+
+async function media(){
+  stream = await navigator.mediaDevices.getUserMedia({audio:true, video:isVideo});
+  if (!peer) { stream.getTracks().forEach(t => t.stop()); throw new Error('ended'); }
+  $('local').srcObject = stream;
+  $('local').hidden = !isVideo;
+}
+
+function connect(){
+  pc = new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
+  stream.getTracks().forEach(t => pc.addTrack(t, stream));
+  pc.ontrack = e => { $('remote').srcObject = e.streams[0]; $('remote').play().catch(() => {}); };
+  pc.onicecandidate = e => { if (e.candidate) tell('ice', e.candidate); };
+  pc.onconnectionstatechange = () => {
+    if (pc.connectionState === 'connected') { clearTimeout(timer); screen(names[peer], false); }
+    if (pc.connectionState === 'failed') end('Холбогдож чадсангүй.');
+  };
+}
+
+function end(message, silent){
+  clearTimeout(timer);
+  if (peer && !silent) tell('bye');
+  if (pc) pc.close();
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  pc = stream = peer = null; waiting = [];
+  $('remote').srcObject = $('local').srcObject = null;
+  $('call').hidden = true;
+  if (message) $('status').textContent = message;
+}
+
+async function dial(id, video){
+  if (peer) return;
+  peer = id; isVideo = video;
+  screen(names[id] + ' руу залгаж байна…', false);
+  try { await media(); } catch { return end('Камер, микрофоны зөвшөөрөл өгнө үү.', true); }
+  tell('ring', video);
+  timer = setTimeout(() => end('Хариу өгсөнгүй.'), 40000);
+}
+
+async function signal({type, data, from, to}){
+  if (to !== me) return;
+  if (type === 'ring') {
+    if (peer) return calls.send({type:'broadcast', event:'sig', payload:{type:'bye', from:me, to:from}});
+    peer = from; isVideo = data;
+    screen((names[from] || 'Гишүүн') + (data ? ' видео дуудлага хийж байна' : ' залгаж байна'), true);
+    timer = setTimeout(() => end('Аваагүй дуудлага: ' + names[from]), 40000);
+    return;
+  }
+  if (from !== peer) return;
+  if (type === 'bye') return end('Дуудлага дууслаа.', true);
+  if (type === 'accept') {
+    connect();
+    await pc.setLocalDescription(await pc.createOffer());
+    tell('offer', pc.localDescription);
+  }
+  if (type === 'offer' || type === 'answer') {
+    await pc.setRemoteDescription(data);
+    for (const c of waiting.splice(0)) await pc.addIceCandidate(c);
+    if (type === 'offer') {
+      await pc.setLocalDescription(await pc.createAnswer());
+      tell('answer', pc.localDescription);
+    }
+  }
+  if (type === 'ice') {
+    if (pc && pc.remoteDescription) await pc.addIceCandidate(data);
+    else waiting.push(data);
+  }
+}
+
+$('yes').onclick = async () => {
+  screen('Холбогдож байна…', false);
+  try { await media(); connect(); } catch { return end('Камер, микрофоны зөвшөөрөл өгнө үү.'); }
+  tell('accept');
+};
+$('no').onclick = () => end();
 
 async function post(row){
   const {data, error} = await sb.from('messages').insert(row).select().single();
