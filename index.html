@@ -42,6 +42,11 @@ footer input{flex:1}
 #view img{margin:auto;max-width:100%;max-height:100%}
 #view.zoom img{max-width:none;max-height:none;width:250%}
 #close{position:fixed;top:calc(env(safe-area-inset-top) + 8px);right:12px;z-index:10;background:#0008;color:#fff;border-radius:50%;width:44px;height:44px;font-size:22px}
+#stories{display:flex;gap:12px;overflow-x:auto;padding:8px 12px;flex:none}
+#stories button{display:flex;flex-direction:column;align-items:center;gap:2px;font-size:12px;padding:0;flex:none}
+#stories .av{width:52px;height:52px;font-size:22px;border:3px solid var(--brand)}
+#view video{margin:auto;max-width:100%;max-height:100%}
+#sdel{position:fixed;left:12px;bottom:calc(env(safe-area-inset-bottom) + 12px);z-index:10;background:#0008;color:#fff;border-radius:22px;padding:10px 16px}
 #mic.rec{background:#d33;border-radius:50%}
 </style>
 </head>
@@ -60,6 +65,8 @@ footer input{flex:1}
     <label>Профайл зураг <input id="pfile" type="file" accept="image/*"></label>
     <button class="primary" id="psave">Хадгалах</button>
   </div>
+  <div id="stories"></div>
+  <input id="sfile" type="file" accept="image/*,video/*" hidden>
   <div id="list" aria-live="polite"></div>
   <div id="status"></div>
   <div id="emojis" hidden></div>
@@ -73,7 +80,8 @@ footer input{flex:1}
   </footer>
 </div>
 <div id="viewer" hidden>
-  <div id="view"><img id="big" alt="Томруулсан зураг"></div>
+  <div id="view"><img id="big" alt="Томруулсан зураг"><video id="vid" controls playsinline hidden></video></div>
+  <button id="sdel" hidden>🗑 Стори устгах</button>
   <button id="close" aria-label="Хаах">✕</button>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
@@ -111,7 +119,66 @@ async function start(user){
     .subscribe();
 }
 
+function show(src, video){
+  $('big').hidden = video; $('vid').hidden = !video; $('sdel').hidden = true;
+  $('view').classList.remove('zoom');
+  if (video) { $('vid').src = src; $('vid').play().catch(() => {}); }
+  else $('big').src = src;
+  $('viewer').hidden = false;
+}
+
+async function stories(){
+  const {data, error} = await sb.from('stories').select('*').order('id');
+  if (error) return;
+  const limit = Date.now() - 86400000;
+  const old = data.filter(x => new Date(x.created_at) < limit);
+  if (old.length) {
+    const r = await sb.from('stories').delete().in('id', old.map(x => x.id));
+    if (!r.error) await sb.storage.from('media').remove(old.map(x => x.file_path));
+  }
+  const add = document.createElement('button');
+  add.innerHTML = '<span class="av">+</span>Стори';
+  add.onclick = () => $('sfile').click();
+  const items = data.filter(x => !old.includes(x)).reverse().map(x => {
+    const b = document.createElement('button');
+    b.append(face(x.user_id), names[x.user_id] || 'Гишүүн');
+    b.onclick = async () => {
+      const src = await link(x.file_path);
+      if (!src) return $('status').textContent = 'Стори нээгдсэнгүй.';
+      show(src, x.file_type.startsWith('video/'));
+      if (x.user_id !== me) return;
+      $('sdel').hidden = false;
+      $('sdel').onclick = async () => {
+        if (!confirm('Сторигоо устгах уу?')) return;
+        const r = await sb.from('stories').delete().eq('id', x.id);
+        if (r.error) return alert('Устгаж чадсангүй.');
+        await sb.storage.from('media').remove([x.file_path]);
+        $('close').click();
+        stories();
+      };
+    };
+    return b;
+  });
+  $('stories').replaceChildren(add, ...items);
+}
+
+$('sfile').onchange = async e => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  $('status').textContent = 'Стори оруулж байна…';
+  const blob = await shrink(file);
+  if (blob.size > 50 * 1024 * 1024) return $('status').textContent = 'Файл 50MB-аас их байна.';
+  const path = me + '/story-' + Date.now();
+  const up = await sb.storage.from('media').upload(path, blob, {contentType: blob.type});
+  if (up.error) return $('status').textContent = 'Стори оруулж чадсангүй.';
+  const {error} = await sb.from('stories').insert({file_path: path, file_type: blob.type});
+  $('status').textContent = error ? 'Стори оруулж чадсангүй.' : '';
+  stories();
+};
+
 async function load(){
+  stories();
   const {data, error} = await sb.from('messages').select('*').order('id', {ascending:false}).limit(50);
   if (error) return $('status').textContent = 'Мессеж татаж чадсангүй.';
   await sign([...data.map(m => m.file_path), ...Object.values(avatars)]);
@@ -145,11 +212,7 @@ async function add(m){
     const media = document.createElement(kind === 'image' ? 'img' : kind);
     if (kind === 'image') media.decoding = 'async'; else media.preload = 'metadata';
     media.src = src;
-    if (kind === 'image') media.onclick = () => {
-      $('big').src = src;
-      $('view').classList.remove('zoom');
-      $('viewer').hidden = false;
-    };
+    if (kind === 'image') media.onclick = () => show(src, false);
     if (kind !== 'image') { media.controls = true; media.playsInline = true; }
     media.onload = media.onloadedmetadata = () => list.scrollTop = list.scrollHeight;
     el.append(media);
@@ -259,7 +322,7 @@ for (const e of '😀 😂 🥰 😘 😎 😢 😭 😡 😴 🤔 👍 👎 �
   $('emojis').append(b);
 }
 $('big').onclick = () => $('view').classList.toggle('zoom');
-$('close').onclick = () => $('viewer').hidden = true;
+$('close').onclick = () => { $('vid').pause(); $('viewer').hidden = true; };
 $('emo').onclick = () => $('emojis').hidden = !$('emojis').hidden;
 $('attach').onclick = () => $('file').click();
 $('file').onchange = e => { upload(e.target.files[0]); e.target.value = ''; };
