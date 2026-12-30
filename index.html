@@ -32,9 +32,9 @@ header h1{font-size:19px}
 #status{text-align:center;font-size:13px;color:var(--mute);padding:2px 12px}
 #emojis{display:flex;flex-wrap:wrap;justify-content:center;padding:4px}
 #emojis button{font-size:28px;padding:6px}
-footer{display:flex;gap:4px;align-items:center;padding:8px 8px calc(env(safe-area-inset-bottom) + 8px)}
+footer{display:flex;gap:1px;align-items:center;padding:8px 8px calc(env(safe-area-inset-bottom) + 8px)}
 footer input{flex:1}
-.ic{font-size:24px;padding:4px}
+.ic{font-size:22px;padding:3px}
 .m small{display:flex;align-items:center;gap:6px;margin-bottom:2px}
 .av{width:26px;height:26px;border-radius:50%;object-fit:cover;background:var(--brand);color:#fff;display:inline-grid;place-items:center;font-size:13px;flex:none}
 .del{margin-left:auto;padding:2px 4px}
@@ -76,6 +76,7 @@ footer input{flex:1}
   <footer>
     <button class="ic" id="emo" aria-label="Эможи">😊</button>
     <button class="ic" id="attach" aria-label="Зураг, бичлэг">📷</button>
+    <button class="ic" id="loc" aria-label="Байршлаа илгээх">📍</button>
     <button class="ic" id="mic" aria-label="Войс">🎤</button>
     <input id="text" placeholder="Мессеж" aria-label="Мессеж">
     <button class="primary" id="send">Илгээх</button>
@@ -203,7 +204,14 @@ async function add(m){
     head.append(x);
   }
   el.append(head);
-  if (m.body) el.append(m.body);
+  const spot = /^📍 (https:\/\/maps\.google\.com\/\?q=-?[\d.]+,-?[\d.]+)$/.exec(m.body || '');
+  if (spot) {
+    const a = document.createElement('a');
+    a.href = spot[1]; a.target = '_blank'; a.rel = 'noopener';
+    a.style.color = 'inherit';
+    a.textContent = '📍 Миний байршлыг газрын зурагт үзэх';
+    el.append(a);
+  } else if (m.body) el.append(m.body);
   const list = $('list');
   const next = [...list.children].find(c => Number(c.dataset.id) > m.id);
   list.insertBefore(el, next || null);
@@ -338,6 +346,14 @@ for (const e of '😀 😂 🥰 😘 😎 😢 😭 😡 😴 🤔 👍 👎 �
 }
 $('big').onclick = () => $('view').classList.toggle('zoom');
 $('close').onclick = () => { $('vid').pause(); $('viewer').hidden = true; };
+$('loc').onclick = () => {
+  if (!confirm('Одоогийн байршлаа гэр бүлийн чат руу илгээх үү?')) return;
+  $('status').textContent = 'Байршил тогтоож байна…';
+  navigator.geolocation.getCurrentPosition(
+    p => post({body: `📍 https://maps.google.com/?q=${p.coords.latitude.toFixed(5)},${p.coords.longitude.toFixed(5)}`}),
+    () => $('status').textContent = 'Байршлын зөвшөөрөл өгнө үү.',
+    {enableHighAccuracy: true, timeout: 15000});
+};
 $('emo').onclick = () => $('emojis').hidden = !$('emojis').hidden;
 $('attach').onclick = () => $('file').click();
 $('file').onchange = e => { upload(e.target.files[0]); e.target.value = ''; };
