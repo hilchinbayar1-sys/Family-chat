@@ -61,7 +61,8 @@ footer input{flex:1}
   <p id="err" role="alert"></p>
 </div>
 <div id="app" hidden>
-  <header><h1>🏠 Манай гэр бүл</h1><span><button id="prof">👤 Профайл</button> <button id="out">Гарах</button></span></header>
+  <header><h1>🏠 Манай гэр бүл</h1><span><button id="who" aria-label="Гишүүд">👥</button> <button id="prof">👤 Профайл</button> <button id="out">Гарах</button></span></header>
+  <div id="members" hidden style="padding:12px;display:flex;flex-direction:column;gap:8px;background:var(--card);max-height:45vh;overflow-y:auto"></div>
   <div id="profile" hidden>
     <input id="pname" placeholder="Таны нэр" aria-label="Таны нэр" maxlength="30">
     <label>Профайл зураг <input id="pfile" type="file" accept="image/*"></label>
@@ -247,6 +248,18 @@ async function remove(m){
   if (m.file_path) await sb.storage.from('media').remove([m.file_path]);
 }
 
+$('who').onclick = () => {
+  const box = $('members');
+  box.hidden = !box.hidden;
+  const title = document.createElement('b');
+  title.textContent = 'Гишүүд: ' + Object.keys(names).length;
+  box.replaceChildren(title, ...Object.keys(names).map(id => {
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;align-items:center;gap:8px';
+    row.append(face(id), names[id] + (id === me ? ' (та)' : ''));
+    return row;
+  }));
+};
 $('prof').onclick = () => $('profile').hidden = !$('profile').hidden;
 $('psave').onclick = async () => {
   const name = $('pname').value.trim();
